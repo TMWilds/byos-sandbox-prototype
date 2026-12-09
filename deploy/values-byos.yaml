@@ -1,0 +1,133 @@
+# n8n chart values: run the sandbox shim beside n8n and point the AI
+# Assistant at it. Use with another values file that sets the database,
+# secrets and so on, for example:
+#
+#   helm install n8n <path-to>/charts/n8n -f my-values.yaml -f deploy/values-byos.yaml
+#
+# Prerequisites, in the release namespace:
+# - Secret byos-sandbox-shim with key api-key: the key n8n and the shim share.
+#     kubectl create secret generic byos-sandbox-shim --from-literal=api-key="$(openssl rand -hex 32)"
+# - An IAM role for the shim, trusted for the ServiceAccount below through IRSA
+#   (or EKS Pod Identity). README.md lists the actions it needs.
+# - A MicroVM image built with microvm-image/build.sh.
+#
+# The shim's objects use the fixed name byos-sandbox-shim, not one derived
+# from the release, because env values are not templated and the URL below
+# must name the Service.
+
+env:
+  # The Instance AI module loads on main, worker and webhook-processor pods.
+  shared:
+    N8N_INSTANCE_AI_SANDBOX_ENABLED: "true"
+    N8N_INSTANCE_AI_SANDBOX_PROVIDER: n8n-sandbox
+    N8N_SANDBOX_SERVICE_URL: http://byos-sandbox-shim:8080
+    N8N_SANDBOX_SERVICE_API_KEY:
+      secretKeyRef:
+        name: byos-sandbox-shim
+        key: api-key
+
+extraObjects:
+  - apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: byos-sandbox-shim
+      labels:
+        # The chart stamps its own app.kubernetes.io/name on extraObjects; this one wins.
+        app.kubernetes.io/name: byos-sandbox-shim
+      annotations:
+        # Placeholder. Replace with the shim's IAM role.
+        eks.amazonaws.com/role-arn: arn:aws:iam::111122223333:role/byos-sandbox-shim
+
+  - apiVersion: v1
+    kind: Service
+    metadata:
+      name: byos-sandbox-shim
+      labels:
+        app.kubernetes.io/name: byos-sandbox-shim
+    spec:
+      selector:
+        app.kubernetes.io/name: byos-sandbox-shim
+        app.kubernetes.io/instance: '{{ .Release.Name }}'
+      ports:
+        - name: http
+          port: 8080
+          targetPort: http
+
+  - apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: byos-sandbox-shim
+      labels:
+        app.kubernetes.io/name: byos-sandbox-shim
+    spec:
+      # One replica: the id map lives in the pod. See README.md.
+      replicas: 1
+      strategy:
+        type: Recreate
+      selector:
+        matchLabels:
+          app.kubernetes.io/name: byos-sandbox-shim
+          app.kubernetes.io/instance: '{{ .Release.Name }}'
+      template:
+        metadata:
+          # Not the chart's own name label: the chart's NetworkPolicy selects
+          # every pod with it and would allow only service.port in.
+          labels:
+            app.kubernetes.io/name: byos-sandbox-shim
+            app.kubernetes.io/instance: '{{ .Release.Name }}'
+        spec:
+          serviceAccountName: byos-sandbox-shim
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            fsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: shim
+              # Placeholder. Build from the Dockerfile in this repository.
+              image: registry.example.com/byos-sandbox-shim:0.1.0
+              ports:
+                - name: http
+                  containerPort: 8080
+              env:
+                - name: SHIM_BACKEND
+                  value: microvm
+                - name: AWS_REGION
+                  value: us-east-1
+                - name: SHIM_MICROVM_IMAGE_ARN
+                  value: arn:aws:lambda:us-east-1:111122223333:microvm-image:n8n-byos-sandbox
+                - name: SHIM_API_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: byos-sandbox-shim
+                      key: api-key
+                - name: SHIM_STORE_PATH
+                  value: /data/store.json
+              readinessProbe:
+                httpGet:
+                  path: /healthz
+                  port: http
+              livenessProbe:
+                httpGet:
+                  path: /healthz
+                  port: http
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: data
+                  mountPath: /data
+          volumes:
+            # Lost when the pod is replaced: the MicroVMs it knew keep running
+            # until their idle policy ends them. Use a PVC or a real store to keep it.
+            - name: data
+              emptyDir: {}

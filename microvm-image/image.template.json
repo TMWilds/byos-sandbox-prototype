@@ -1,0 +1,13 @@
+{
+  "name": "n8n-byos-sandbox",
+  "description": "n8n sandbox image for the BYOS shim prototype",
+  "baseImageArn": "arn:aws:lambda:${AWS_REGION}:aws:microvm-image:al2023-1",
+  "buildRoleArn": "${BUILD_ROLE_ARN}",
+  "codeArtifact": { "uri": "s3://${BUCKET}/${KEY}" },
+  "cpuConfigurations": [{ "architecture": "ARM_64" }],
+  "resources": [{ "minimumMemoryInMiB": 2048 }],
+  "hooks": {
+    "port": 8082,
+    "microvmImageHooks": { "ready": "ENABLED", "readyTimeoutInSeconds": 300 }
+  }
+}

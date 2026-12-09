@@ -1,0 +1,24 @@
+{
+  "name": "byos-sandbox-shim",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Prototype: stands in for the n8n sandbox service so n8n can use sandboxes on another runtime.",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/main.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.ts",
+    "conformance": "node test/conformance.ts"
+  },
+  "devDependencies": {
+    "@n8n/sandbox-client": "1.4.0",
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "@aws-sdk/client-lambda-microvms": "^3.1184.0"
+  }
+}
